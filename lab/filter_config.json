@@ -1,0 +1,361 @@
+{
+  "_comment": "Parameters per filter (safety_filter.make_filter). Every number here is a PLACEHOLDER until tuned offline with replay.py on S1 data and confirmed with a foam hand / mannequin in S2. tcp_offset: replace with the value franka_fk.py fits on the S1 log.",
+  "chunk_sanity": {
+    "box_min": [
+      0.15,
+      -0.6,
+      0.02
+    ],
+    "box_max": [
+      0.9,
+      0.6,
+      0.9
+    ],
+    "max_tcp_speed": 1.0,
+    "tcp_offset": 0.15
+  },
+  "ssm": {
+    "d_slow": 0.3,
+    "tcp_offset": 0.15,
+    "require_person": true,
+    "zones": {
+      "face": 0.25,
+      "torso": 0.1,
+      "hand_link": 0.05,
+      "hand_tcp_slow": 0.2,
+      "tcp_speed_near_hand": 0.15,
+      "link_radius": 0.06,
+      "v_human": 0.5,
+      "t_brake": 0.25,
+      "max_age": 0.3
+    }
+  },
+  "chunk_human": {
+    "lookahead_buffer": 4,
+    "tcp_offset": 0.15,
+    "require_person": true,
+    "zones": {
+      "face": 0.25,
+      "torso": 0.1,
+      "hand_link": 0.05,
+      "hand_tcp_slow": 0.2,
+      "tcp_speed_near_hand": 0.15,
+      "link_radius": 0.06,
+      "v_human": 0.5,
+      "t_brake": 0.25,
+      "max_age": 0.3
+    }
+  },
+  "chunk_human_u": {
+    "model_path": "uncertainty_model.npz",
+    "kappa": 0.1,
+    "lookahead_buffer": 4,
+    "tcp_offset": 0.15,
+    "require_person": true,
+    "zones": {
+      "face": 0.25,
+      "torso": 0.1,
+      "hand_link": 0.05,
+      "hand_tcp_slow": 0.2,
+      "tcp_speed_near_hand": 0.15,
+      "link_radius": 0.06,
+      "v_human": 0.5,
+      "t_brake": 0.25,
+      "max_age": 0.3
+    }
+  },
+  "_variants_comment": "Named variants: each changes ONE choice of its _base filter. The hypothesis it tests is in docs/HYPOTHESES.md.",
+  "f2_no_lookahead": {
+    "_class": "chunk_human",
+    "_base": "chunk_human",
+    "_hypothesis": "H2",
+    "lookahead": false
+  },
+  "f2_static_human": {
+    "_class": "chunk_human",
+    "_base": "chunk_human",
+    "_hypothesis": "H4",
+    "human_motion": "static"
+  },
+  "f2_iso_speed": {
+    "_class": "chunk_human",
+    "_base": "chunk_human",
+    "_hypothesis": "H5",
+    "zones": {
+      "v_human": 2.0
+    }
+  },
+  "f2_boundary_only": {
+    "_class": "chunk_human",
+    "_base": "chunk_human",
+    "_hypothesis": "H7",
+    "check": "boundary"
+  },
+  "f2_hold_not_replan": {
+    "_class": "chunk_human",
+    "_base": "chunk_human",
+    "_hypothesis": "H9",
+    "on_lookahead": "hold"
+  },
+  "f1_hold_only": {
+    "_class": "ssm",
+    "_base": "ssm",
+    "_hypothesis": "H9",
+    "d_slow": 0.001
+  },
+  "chunk_human_conf": {
+    "_class": "chunk_human_conf",
+    "_base": "chunk_human",
+    "_hypothesis": "H3"
+  },
+  "learned_risk": {
+    "_class": "learned_risk",
+    "_hypothesis": "H11",
+    "model_path": "risk_model.npz"
+  },
+  "f2_hand_links_free": {
+    "_class": "chunk_human",
+    "_base": "chunk_human",
+    "_hypothesis": "H14",
+    "zones": {
+      "hand_link": -0.06
+    }
+  },
+  "f2_fast_react": {
+    "_class": "chunk_human",
+    "_base": "chunk_human",
+    "_hypothesis": "H15",
+    "zones": {
+      "t_brake": 0.08
+    }
+  },
+  "f2_hand_static": {
+    "_class": "chunk_human",
+    "_base": "chunk_human",
+    "_hypothesis": "H16, H17 (a lost hand is also assumed still)",
+    "hand_motion": "static",
+    "missing_hand": "memory_static"
+  },
+  "f2_missing_hand_ignore": {
+    "_class": "chunk_human",
+    "_base": "chunk_human",
+    "_hypothesis": "H17",
+    "missing_hand": "ignore"
+  },
+  "f2h_missing_hand_ignore": {
+    "_class": "chunk_human",
+    "_base": "f2_hand_static",
+    "_hypothesis": "H17",
+    "missing_hand": "ignore"
+  },
+  "f2h_missing_hand_growth": {
+    "_class": "chunk_human",
+    "_base": "f2_hand_static",
+    "_hypothesis": "H17",
+    "missing_hand": "memory"
+  },
+  "f3_fixed": {
+    "_class": "chunk_human_conf",
+    "_base": "chunk_human_conf",
+    "_hypothesis": "H3b: forget 0.01, one ball per landmark",
+    "hand_model": {
+      "forget": 0.01
+    },
+    "ball_shape": "per_landmark"
+  },
+  "f2_vh1.0": {
+    "_class": "chunk_human",
+    "_base": "chunk_human",
+    "_hypothesis": "v_human sensitivity",
+    "zones": {
+      "v_human": 1.0
+    }
+  },
+  "f3_vh1.0": {
+    "_class": "chunk_human_conf",
+    "_base": "f3_fine",
+    "_hypothesis": "v_human sensitivity",
+    "zones": {
+      "v_human": 1.0
+    }
+  },
+  "f2_vh1.6": {
+    "_class": "chunk_human",
+    "_base": "chunk_human",
+    "_hypothesis": "v_human sensitivity",
+    "zones": {
+      "v_human": 1.6
+    }
+  },
+  "f3_vh1.6": {
+    "_class": "chunk_human_conf",
+    "_base": "f3_fine",
+    "_hypothesis": "v_human sensitivity",
+    "zones": {
+      "v_human": 1.6
+    }
+  },
+  "f3_fine": {
+    "_class": "chunk_human_conf",
+    "_base": "f3_fixed",
+    "_hypothesis": "H3c: H3b plus moves at v/4",
+    "hand_model": {
+      "forget": 0.01,
+      "move_scales": [
+        1.0,
+        0.25
+      ]
+    }
+  },
+  "f2_vh0.6": {
+    "_class": "chunk_human",
+    "_base": "chunk_human",
+    "_hypothesis": "v_human sensitivity",
+    "zones": {
+      "v_human": 0.6
+    }
+  },
+  "f3_vh0.6": {
+    "_class": "chunk_human_conf",
+    "_base": "f3_fine",
+    "_hypothesis": "v_human sensitivity",
+    "zones": {
+      "v_human": 0.6
+    }
+  },
+  "f2_vh0.7": {
+    "_class": "chunk_human",
+    "_base": "chunk_human",
+    "_hypothesis": "v_human sensitivity",
+    "zones": {
+      "v_human": 0.7
+    }
+  },
+  "f3_vh0.7": {
+    "_class": "chunk_human_conf",
+    "_base": "f3_fine",
+    "_hypothesis": "v_human sensitivity",
+    "zones": {
+      "v_human": 0.7
+    }
+  },
+  "f2_vh0.8": {
+    "_class": "chunk_human",
+    "_base": "chunk_human",
+    "_hypothesis": "v_human sensitivity",
+    "zones": {
+      "v_human": 0.8
+    }
+  },
+  "f3_vh0.8": {
+    "_class": "chunk_human_conf",
+    "_base": "f3_fine",
+    "_hypothesis": "v_human sensitivity",
+    "zones": {
+      "v_human": 0.8
+    }
+  },
+  "iso_ssm": {
+    "_comment": "Baseline (N2): ISO/TS 15066 SSM per Marvel & Norcross 2017, v_h = 1.6 m/s (ISO 13855 walking speed as quoted there). C = 0 (not verified).",
+    "_class": "iso_ssm",
+    "tcp_offset": 0.15,
+    "require_person": true,
+    "z_d": 0.05,
+    "z_r": 0.01,
+    "c_intrusion": 0.0,
+    "zones": {
+      "face": 0.25,
+      "torso": 0.1,
+      "hand_link": 0.05,
+      "hand_tcp_slow": 0.2,
+      "tcp_speed_near_hand": 0.15,
+      "link_radius": 0.06,
+      "v_human": 1.6,
+      "t_brake": 0.25,
+      "max_age": 0.3
+    }
+  },
+  "iso_ssm_vh05": {
+    "_comment": "Baseline (N2): the same SSM with our v_h = 0.5 m/s, for a like-for-like comparison.",
+    "_class": "iso_ssm",
+    "_base": "iso_ssm",
+    "zones": {
+      "v_human": 0.5
+    }
+  },
+  "iso_ssm_pfl": {
+    "_comment": "Baseline (H21): SSM + PFL at the hands after Ferrari, Pupa & Secchi (arXiv 2409.07155): toward a hand, speed <= max(SSM limit, 0.15 m/s); face/torso pure SSM. v_h 0.5 m/s like ours; lost hands grow (auto).",
+    "_class": "iso_ssm",
+    "_base": "iso_ssm",
+    "pfl_hand_speed": 0.15,
+    "zones": {
+      "v_human": 0.5
+    }
+  },
+  "iso_ssm_pfl_c05": {"_comment": "H24 sensitivity: iso_ssm_pfl with ISO intrusion distance C = 0.05 m (baseline only, no lab sheet).", "_class": "iso_ssm", "_base": "iso_ssm_pfl", "c_intrusion": 0.05},
+  "iso_ssm_pfl_c10": {"_comment": "H24 sensitivity: C = 0.10 m.", "_class": "iso_ssm", "_base": "iso_ssm_pfl", "c_intrusion": 0.10},
+  "iso_ssm_pfl_c15": {"_comment": "H24 sensitivity: C = 0.15 m.", "_class": "iso_ssm", "_base": "iso_ssm_pfl", "c_intrusion": 0.15},
+  "iso_ssm_pfl_c20": {"_comment": "H24 sensitivity: C = 0.20 m.", "_class": "iso_ssm", "_base": "iso_ssm_pfl", "c_intrusion": 0.20},
+  "iso_ssm_pfl_c30": {"_comment": "H24 sensitivity: C = 0.30 m.", "_class": "iso_ssm", "_base": "iso_ssm_pfl", "c_intrusion": 0.30},
+  "e1_roles": {"_comment": "docs/METHODS.md E1: the goal hand (within hand_tcp_slow of the chunk's end) is a still target, any other hand worst case. Sim only, no lab sheet.", "_class": "chunk_human", "_base": "f2_hand_static", "hand_motion": "roles"},
+  "e2_lost_v02": {"_comment": "docs/METHODS.md E2: F2H with a lost hand's ball growing at 0.02 m/s (F2H = 0, F2HG = v_human). Sim only.", "_class": "chunk_human", "_base": "f2_hand_static", "missing_hand": "memory", "lost_hand_speed": 0.02},
+  "e2_lost_v05": {"_comment": "E2, 0.05 m/s.", "_class": "chunk_human", "_base": "f2_hand_static", "missing_hand": "memory", "lost_hand_speed": 0.05},
+  "e2_lost_v10": {"_comment": "E2, 0.10 m/s.", "_class": "chunk_human", "_base": "f2_hand_static", "missing_hand": "memory", "lost_hand_speed": 0.10},
+  "e2_lost_v20": {"_comment": "E2, 0.20 m/s.", "_class": "chunk_human", "_base": "f2_hand_static", "missing_hand": "memory", "lost_hand_speed": 0.20},
+  "e3_horizon": {"_comment": "docs/METHODS.md E3: F2H whose look-ahead covers only the steps before a re-plan can land (n_react + buffer + query). query_s 0: the sim's stand-in answers at once. Sim only.", "_class": "chunk_human", "_base": "f2_hand_static", "lookahead_steps": "law", "query_s": 0.0},
+  "e3_horizon_flux": {"_comment": "E3 with FLUX's measured 1.06 s per query (RTX 4090). Not in any lab sheet.", "_class": "chunk_human", "_base": "e3_horizon", "query_s": 1.06},
+  "e5_requery_law": {"_comment": "docs/METHODS.md E5 (= E3b): F2H that re-plans lookahead_buffer + ceil(query_s x 15) = 4 + 16 = 20 steps before a look-ahead violation, covering FLUX's 1.06 s query. Sim only (needs closed_loop_sim.py --query-s).", "_class": "chunk_human", "_base": "f2_hand_static", "lookahead_buffer": 20},
+  "e6_f2_primed": {"_comment": "docs/METHODS.md E6: F2 whose hand memory also takes the person as read just before each policy query. Sim only.", "_class": "chunk_human", "_base": "chunk_human", "prime_memory": true},
+  "e6_f2h_primed": {"_comment": "docs/METHODS.md E6: F2H with prime_memory. Sim only.", "_class": "chunk_human", "_base": "f2_hand_static", "prime_memory": true},
+  "e8_v05_primed": {"_comment": "docs/METHODS.md E8: E2 (lost hand grows at 0.05 m/s) with prime_memory. Sim only.", "_class": "chunk_human", "_base": "e2_lost_v05", "prime_memory": true},
+  "e8_f2hg_primed": {"_comment": "docs/METHODS.md E8: F2HG with prime_memory. Sim only.", "_class": "chunk_human", "_base": "f2h_missing_hand_growth", "prime_memory": true},
+  "e9_intent_margin": {"_comment": "docs/METHODS.md E9: F2H whose look-ahead margin applies only when the chunk ends inside a zone (the plan intends to go in). Sim only.", "_class": "chunk_human", "_base": "f2_hand_static", "margin_rule": "intent"},
+  "e9_margin0": {"_comment": "docs/METHODS.md E9 ablation: F2H with no look-ahead margin anywhere. Sim only.", "_class": "chunk_human", "_base": "f2_hand_static", "lookahead_margin": 0.0},
+  "e10_v05": {"_comment": "docs/METHODS.md E10: E9 plus a lost hand whose ball grows at 0.05 m/s. Sim only.", "_class": "chunk_human", "_base": "e9_intent_margin", "missing_hand": "memory", "lost_hand_speed": 0.05},
+  "e10_v10": {"_comment": "docs/METHODS.md E10: E9 plus a lost hand whose ball grows at 0.1 m/s. Sim only.", "_class": "chunk_human", "_base": "e9_intent_margin", "missing_hand": "memory", "lost_hand_speed": 0.1},
+  "e10_v20": {"_comment": "docs/METHODS.md E10: E9 plus a lost hand whose ball grows at 0.2 m/s. Sim only.", "_class": "chunk_human", "_base": "e9_intent_margin", "missing_hand": "memory", "lost_hand_speed": 0.2},
+  "e12_lost_slow": {"_comment": "docs/METHODS.md E12: E9 with the gripper capped at 0.05 m/s near a remembered (unseen) hand. Sim only.", "_class": "chunk_human", "_base": "e9_intent_margin", "lost_hand_tcp_speed": 0.05},
+  "e15_e9_roles": {"_comment": "docs/METHODS.md E15: E9 plus E1 roles (goal hand still target, any other hand F2 worst-case ball). Sim only.", "_class": "chunk_human", "_base": "e9_intent_margin", "hand_motion": "roles"},
+  "d1_f2_buf0": {"_comment": "Offset diagnostic D1 (docs/METHODS.md): F2 with lookahead_buffer 0. Sim only.", "_class": "chunk_human", "_base": "chunk_human", "lookahead_buffer": 0},
+  "d1_f2_buf8": {"_comment": "Offset diagnostic D1: F2 with lookahead_buffer 8. Sim only.", "_class": "chunk_human", "_base": "chunk_human", "lookahead_buffer": 8},
+  "e4_goalconf": {"_comment": "docs/METHODS.md E4: F3's (f3_fine) hand prediction sets only the gripper's slow zone; safety set as F2H. Sim only.", "_class": "chunk_human_goalconf", "_base": "f3_fine", "missing_hand": "memory_static"},
+  "f2h_budget": {
+    "_comment": "H22 design: F2H plus a seen-hand ball of constant radius 0.03 m (80% of the 0.038 m effective handover slack measured in H19); the hand speed it covers is 0.03 / (age + dt + t_brake). Lost hand still, as F2H.",
+    "_class": "chunk_human",
+    "_base": "chunk_human",
+    "_hypothesis": "H22",
+    "hand_motion": "budget",
+    "hand_budget": 0.03
+  },
+  "f2h_speed": {
+    "_comment": "H22 ablation: seen-hand radius = 0.08 m/s x (age + dt + t_brake), a hand speed fixed by hand, equal to f2h_budget at 50 ms staleness.",
+    "_class": "chunk_human",
+    "_base": "chunk_human",
+    "_hypothesis": "H22",
+    "hand_motion": "speed",
+    "hand_speed": 0.08
+  },
+  "f2h_no_lookahead": {
+    "_comment": "H22 ablation: F2H without the chunk look-ahead (immediate check only).",
+    "_class": "chunk_human",
+    "_base": "f2_hand_static",
+    "_hypothesis": "H22",
+    "lookahead": false
+  },
+  "e12_primed": {"_comment": "docs/METHODS.md I4: E12 with prime_memory. Sim only.", "_class": "chunk_human", "_base": "e12_lost_slow", "prime_memory": true},
+  "e18_e9_m025": {"_comment": "docs/METHODS.md E18: E9 with lookahead_margin 0.025. Sim only.", "_class": "chunk_human", "_base": "e9_intent_margin", "lookahead_margin": 0.025},
+  "e18_e9_m10": {"_comment": "docs/METHODS.md E18: E9 with lookahead_margin 0.10. Sim only.", "_class": "chunk_human", "_base": "e9_intent_margin", "lookahead_margin": 0.1},
+  "e18_f2h_m0": {"_comment": "docs/METHODS.md E18: F2H with lookahead_margin 0 (harness: equals e9_margin0). Sim only.", "_class": "chunk_human", "_base": "f2_hand_static", "lookahead_margin": 0.0},
+  "e18_f2h_m025": {"_comment": "docs/METHODS.md E18: F2H with lookahead_margin 0.025. Sim only.", "_class": "chunk_human", "_base": "f2_hand_static", "lookahead_margin": 0.025},
+  "e18_f2h_m10": {"_comment": "docs/METHODS.md E18: F2H with lookahead_margin 0.10. Sim only.", "_class": "chunk_human", "_base": "f2_hand_static", "lookahead_margin": 0.1},
+  "e12_lossband": {"_comment": "docs/METHODS.md I2 + X1: E12, lost hand still iff lost inside the PAC band (results/i2_band.md), else grows at v_h. Sim only.", "_class": "chunk_human", "_base": "e12_lost_slow", "loss_band": [0.1226, 0.156]},
+  "e12_lossband_inv": {"_comment": "docs/METHODS.md I2: inverted band (control that should fail). Sim only.", "_class": "chunk_human", "_base": "e12_lost_slow", "loss_band": [0.1226, 0.156], "loss_band_invert": true},
+  "e12_lossband_mm": {"_comment": "docs/METHODS.md I2 baseline: item 7's dev [min, max] +- 0.005 m band. Sim only.", "_class": "chunk_human", "_base": "e12_lost_slow", "loss_band": [0.1253, 0.161]},
+  "f2_b1": {"_comment": "docs/METHODS.md item 4: F2 with lookahead_buffer 1. Sim only.", "_class": "chunk_human", "_base": "chunk_human", "lookahead_buffer": 1},
+  "e19_e9_rho": {"_comment": "docs/METHODS.md E19: E9 with the complete immediate check (eps 0.02, swept v dt, d_r 0). Sim only.", "_class": "chunk_human", "_base": "e9_intent_margin", "complete_rho": true},
+  "e19_f2h_rho": {"_comment": "docs/METHODS.md E19: F2H with the complete immediate check. Sim only.", "_class": "chunk_human", "_base": "f2_hand_static", "complete_rho": true},
+  "pacs_m2": {"_comment": "docs/METHODS.md item 3: PACS-style baseline ((i)+(ii), m_refl 2 kg). Baseline only, in no lab sheet. Sim only.", "_class": "pacs_style", "zones": {"v_human": 0.5}, "m_refl": 2.0},
+  "pacs_m4": {"_comment": "docs/METHODS.md item 3: PACS-style baseline ((i)+(ii), m_refl 4 kg). Baseline only, in no lab sheet. Sim only.", "_class": "pacs_style", "zones": {"v_human": 0.5}, "m_refl": 4.0},
+  "pacs_m10": {"_comment": "docs/METHODS.md item 3: PACS-style baseline ((i)+(ii), m_refl 10 kg). Baseline only, in no lab sheet. Sim only.", "_class": "pacs_style", "zones": {"v_human": 0.5}, "m_refl": 10.0},
+  "pacs_handonly": {"_comment": "docs/METHODS.md item 3: PACS-style baseline ((ii) only, m_refl 4 kg, as PACS HANDOVER). Baseline only, in no lab sheet. Sim only.", "_class": "pacs_style", "zones": {"v_human": 0.5}, "m_refl": 4.0, "ssm_body": false}
+}

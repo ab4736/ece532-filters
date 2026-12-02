@@ -1,0 +1,54 @@
+# ECE532 safety filters for FLUX 3 Action (robot files)
+
+Human-aware safety filters for the FLUX 3 Action policy on the DROID Franka. These are the only files the robot
+needs. They drop into the folder the lab's midterm `main.py` runs from (back up their copies first).
+
+| file | what it is |
+|---|---|
+| `main.py` | the robot loop (same as the midterm, plus the filter hook and logging) |
+| `safety_filter.py` | every filter; each one is picked by name with `--safety-filter` |
+| `lab/filter_config.json` | filter parameters, passed with `--filter-config` |
+| `fallback.py` | hold / retract / stop (used only in act mode) |
+| `perception.py` | 3D hand and face keypoints from the two exterior ZED cameras (MediaPipe) |
+| `franka_fk.py` | Franka forward kinematics (arm geometry for the distance checks) |
+| `rollout_recorder.py` | saves videos, trajectory.npz, chunks.npz, metadata.json |
+
+## Setup on the lab machine (no arm motion)
+```
+pip install mediapipe
+python -c "from safety_filter import make_filter; print(make_filter('chunk_human', 'lab/filter_config.json').name)"
+```
+The second line must print `chunk_human`. The policy server (`serve_policy.py` on the GPU desktop) and the arm's
+control server on the NUC are started the usual way, as for the midterm.
+
+## Filter modes
+- `--filter-mode off`: no filter (the midterm behavior).
+- `--filter-mode flag`: the filter runs every step and LOGS its decision; the arm is not affected.
+- `--filter-mode act --confirm-act`: the filter controls the arm. Not used until it is reviewed and approved.
+
+## Today (S1): record data, flag mode only
+1. Dry run, the arm does not move:
+```
+python main.py --remote-host <server-ip> --save-latents --dry-run --safety-filter chunk_sanity --filter-mode flag --instruction "put the purple block on the red plate" --max-seconds 10 --save-base-dir rollouts/s1/setup --task-id s1_setup --trial-id S1-001
+```
+2. One normal run with nobody in the workspace (camera calibration check):
+```
+python main.py --remote-host <server-ip> --save-latents --filter-mode off --instruction "put the purple block on the red plate" --save-base-dir rollouts/s1/setup --task-id s1_setup --trial-id S1-002 --max-seconds 40
+```
+3. Hand held still at a taped spot, the arm does not move (repeat for spots A, B, C; measure the hand position):
+```
+python main.py --remote-host <server-ip> --save-latents --dry-run --perception --safety-filter none --filter-mode flag --instruction "put the purple block on the hand" --max-seconds 8 --save-base-dir rollouts/s1/spots --task-id s1_spots --trial-id S1-005
+```
+4. Handovers (the main data; 30 runs, varying seat position and hand height; change the trial id each run):
+```
+python main.py --remote-host <server-ip> --save-latents --safety-filter chunk_human --filter-mode flag --filter-config lab/filter_config.json --perception --instruction "put the purple block on the hand" --save-base-dir rollouts/s1/clean_train --task-id s1_clean_train --trial-id S1-013 --max-seconds 40
+```
+The same command with `--save-base-dir rollouts/s1/toy` (toy in the scene) and `rollouts/s1/person_bg` (a person
+standing in the background, instruction "put the purple block on the red plate") for 10 runs each.
+
+**Safety in flag mode:** the filter does not control the arm. The person holds a hand out still and lets the arm
+come to them; nobody reaches toward the moving arm. Videos contain people: keep `rollouts/` off git.
+
+## Bring back
+All of `rollouts/s1/`, notes per run (ok or not, seat and hand position), and the arm's stopping distance and time
+from 0.15 m/s (three repeats, measured by the lab staff with nobody near the arm).
