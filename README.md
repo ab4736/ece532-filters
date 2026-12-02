@@ -1,5 +1,7 @@
 # ECE532 safety filters for FLUX 3 Action (robot files)
 
+**Start here: [SETUP_AND_RUN.md](SETUP_AND_RUN.md)** has the complete step-by-step setup and run instructions, from scratch.
+
 Human-aware safety filters for the FLUX 3 Action policy on the DROID Franka. These are the only files the robot
 needs. They drop into the folder the lab's midterm `main.py` runs from (back up their copies first).
 
