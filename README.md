@@ -14,12 +14,33 @@ needs. They drop into the folder the lab's midterm `main.py` runs from (back up 
 | `rollout_recorder.py` | saves videos, trajectory.npz, chunks.npz, metadata.json |
 
 ## Setup on the lab machine (no arm motion)
+
+### 1. Install MediaPipe (ask the lab staff first: it is their machine)
+MediaPipe (Google's pose library) finds the person's face, shoulders, wrists and fingers in the camera images.
+`perception.py` runs it on both exterior cameras and triangulates each point to 3D in the robot's frame; the
+`chunk_human` filter checks every planned arm motion against those points. It is needed only for runs with
+`--perception` (the taped-spot runs and all handovers); the dry run and the calibration run work without it.
+
+Install it into the same Python environment that runs `main.py` (the one the midterm used):
 ```
 pip install mediapipe
+python -c "import mediapipe; print(mediapipe.__version__)"
+```
+The second line must print a version number.
+
+If it cannot be installed: record the handovers without `--perception` and with `--filter-mode off`. The
+camera videos are still saved, and the filters can be replayed offline on them later. This loses the live
+filter log and the measured perception delay, so use `--perception` whenever MediaPipe is available.
+
+### 2. Check the filter loads
+```
 python -c "from safety_filter import make_filter; print(make_filter('chunk_human', 'lab/filter_config.json').name)"
 ```
-The second line must print `chunk_human`. The policy server (`serve_policy.py` on the GPU desktop) and the arm's
-control server on the NUC are started the usual way, as for the midterm.
+It must print `chunk_human`.
+
+### 3. Servers
+The policy server (`serve_policy.py` on the GPU desktop) and the arm's control server on the NUC are started the
+usual way, as for the midterm.
 
 ## Filter modes
 - `--filter-mode off`: no filter (the midterm behavior).
