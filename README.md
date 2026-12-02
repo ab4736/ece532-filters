@@ -12,6 +12,13 @@ needs. They drop into the folder the lab's midterm `main.py` runs from (back up 
 | `perception.py` | 3D hand and face keypoints from the two exterior ZED cameras (MediaPipe) |
 | `franka_fk.py` | Franka forward kinematics (arm geometry for the distance checks) |
 | `rollout_recorder.py` | saves videos, trajectory.npz, chunks.npz, metadata.json |
+| `human_model.py` | hand-motion predictor used by the confidence-aware filters (F3) |
+| `uncertainty.py`, `train_uncertainty.py` | F2+U: policy-uncertainty model on FLUX latents, and its training script (needs torch) |
+| `risk_model.py`, `train_risk.py` | learned risk head on FLUX latents, and its training script |
+
+**No trained models yet.** `uncertainty_model.npz` and `risk_model.npz` do not exist: they are trained from
+the latents recorded today (`--save-latents`), after S1. Until then the filters that need them (the F2+U and
+learned-risk entries in `lab/filter_config.json`) will not load, and none of today's runs uses them.
 
 ## Setup on the lab machine (no arm motion)
 
