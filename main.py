@@ -125,6 +125,16 @@ class Args:
     # Use the calibration in this metadata.json instead of the one the DROID env reports.
     calibration_json: Optional[Path] = None
     perception_model_complexity: int = 1
+    # After each FLUX query, wait at most this long for a perception result from frames taken after the query
+    # (otherwise the first step of every chunk sees the person as they were ~1.1 s earlier). 0 = old behaviour.
+    perception_wait_s: float = 0.25
+    # Face demo with nobody at the table: the filter sees the person recorded in this trajectory.npz instead of
+    # live perception. Requires typing REPLAY at startup. Never use with a person in the workspace.
+    person_replay: Optional[Path] = None
+    # Braking measurement: at this step, command a hold at the measured joints and keep holding for
+    # force_hold_steps steps, then end the rollout. The arm's overshoot past the hold gives its stopping distance.
+    force_hold_at: Optional[int] = None
+    force_hold_steps: int = 30
 
     # Experiment bookkeeping, copied into metadata.json (see lab/make_trial_sheet.py).
     condition: str = ""
@@ -352,10 +362,13 @@ def _run_rollout(args, env, policy_client, server_metadata, safety_filter, perce
                         print(f"\n[t={t_step}] ROBOT STATE NOT FINITE: {joints}. Sending nothing; ending the rollout.")
                         break
                     if perception is not None:
-                        perception.submit([fresh["left_image"], fresh["right_image"]], time.time())
+                        t_submit = time.time()
+                        perception.submit([fresh["left_image"], fresh["right_image"]], t_submit)
                         # the person as read before the query, for filters with prime_memory (METHODS E6); data only
                         curr_obs["human_before_query"] = curr_obs.get("human")
-                        curr_obs["human"], curr_obs["human_age"] = perception.latest()
+                        curr_obs["human"], curr_obs["human_age"] = (
+                            perception.wait_newer(t_submit, args.perception_wait_s)
+                            if args.perception_wait_s > 0 and hasattr(perception, "wait_newer") else perception.latest())
 
                     if bad_chunk:
                         # Replace it by a chunk that holds the arm where it is NOW, and mark it unchecked (ERROR). In
@@ -469,6 +482,16 @@ def _run_rollout(args, env, policy_client, server_metadata, safety_filter, perce
                             fallback.engage(decision.action, joints, last_gripper, decision.reason or decision.action.name)
                             source = SOURCE_FALLBACK
                             action = fallback.command(joints, lambda q: safety_filter.check_config(q, curr_obs))
+
+                if args.force_hold_at is not None and t_step >= args.force_hold_at:
+                    # braking measurement: one fixed hold target, the joints measured at step force_hold_at
+                    if t_step == args.force_hold_at:
+                        forced_hold_q = joints[:7].copy()
+                        print(f"\n[t={t_step}] FORCED HOLD at {np.round(forced_hold_q, 3)}")
+                    action = np.concatenate([forced_hold_q, [last_gripper]])
+                    source = SOURCE_FALLBACK
+                    if t_step >= args.force_hold_at + args.force_hold_steps:
+                        end_after_step = "forced hold done"
 
                 if acting and source != SOURCE_POLICY and first_intervention_step < 0:
                     # (also when the chunk check, not the step check, made the fallback or the re-query hold act)
@@ -597,7 +620,13 @@ def _start_perception(args, env):
     """Build the cameras from the DROID calibration (or --calibration-json) and start the perception thread."""
     import json
 
-    from perception import PerceptionThread, PoseTriangulator, cameras_from_metadata
+    from perception import PerceptionThread, PoseTriangulator, RecordedPerception, cameras_from_metadata
+
+    if args.person_replay is not None:
+        print(f"PERSON REPLAY: the filter sees the person recorded in {args.person_replay}, NOT the live cameras.")
+        if input("Nobody may be in the workspace. Type REPLAY to continue: ").strip() != "REPLAY":
+            raise SystemExit("not confirmed; exiting without moving the robot.")
+        return RecordedPerception(str(args.person_replay))
 
     if args.calibration_json is not None:
         meta = json.loads(Path(args.calibration_json).read_text())

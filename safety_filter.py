@@ -430,7 +430,7 @@ class ChunkHumanFilter(_HumanFilterBase):
                  hand_motion: str = "worst", hand_budget: float = 0.03, hand_speed: float = 0.08,
                  lookahead_steps=None, query_s: float = 0.0, margin_rule: str = "always",
                  lost_hand_tcp_speed: Optional[float] = None, complete_rho: bool = False, rho_eps: float = 0.02,
-                 rho_dr: float = 0.0, **kw):
+                 rho_dr: float = 0.0, brake_accel: Optional[float] = None, **kw):
         """Single-choice switches, each one hypothesis in docs/HYPOTHESES.md (defaults = F2):
         lookahead     False: only the immediate check (no re-plan before trouble)                    H2
         human_motion  "static": the person is assumed not to move (no reaction-time growth)           H4
@@ -459,6 +459,10 @@ class ChunkHumanFilter(_HumanFilterBase):
         complete_rho  docs/METHODS.md E19: the immediate inflation also covers perception error (rho_eps, m; 2 sigma
                       of the sim's 1 cm Gaussian noise), the swept distance of this step (planned TCP speed x dt) and
                       the arm's brake distance (rho_dr, m; 0 in sim, item 0 (f)). Off by default.
+        brake_accel   docs/METHODS.md E21 (Jaime's "plan, then fallback" check with a real stop): joint deceleration
+                      (rad/s^2) the arm can brake at. Each planned configuration is also checked at the place the arm
+                      would come to rest if the fallback (hold) took over there: q_i + v_i |v_i| / (2 brake_accel), with
+                      v_i the planned joint velocity into step i. None (default): the arm stops where it is (old filters)
         query_s       seconds a re-plan takes to arrive (0 in simulation, whose stand-in answers at once; about
                       1.06 s for FLUX on the RTX 4090)
         """
@@ -472,6 +476,8 @@ class ChunkHumanFilter(_HumanFilterBase):
         self.margin_rule = margin_rule
         self.lost_hand_tcp_speed = lost_hand_tcp_speed
         self.complete_rho, self.rho_eps, self.rho_dr = complete_rho, rho_eps, rho_dr
+        self.brake_accel = None if brake_accel is None else float(brake_accel)
+        self._stop_pts = None  # (33, M, 3) where the arm would come to rest if braking began at each configuration
         self.lookahead_margin = lookahead_margin  # m, PLACEHOLDER
         self.lookahead = lookahead
         self.human_motion = human_motion
@@ -497,6 +503,10 @@ class ChunkHumanFilter(_HumanFilterBase):
         pts = arm_points(q, self.tcp_offset, self.densify)
         self._tcp_speed = np.linalg.norm(np.diff(pts[:, -1], axis=0), axis=1) * CONTROL_HZ
         self._pts = pts
+        self._stop_pts = None
+        if self.brake_accel is not None:  # E21: the rest configuration if the fallback (hold) starts at each step
+            v = np.vstack([np.zeros((1, 7)), np.diff(q, axis=0) * CONTROL_HZ])  # planned joint velocity into each step
+            self._stop_pts = arm_points(q + v * np.abs(v) / (2.0 * self.brake_accel), self.tcp_offset, self.densify)
         d = self._evaluate(obs, k=0, whole_chunk=self.check == "boundary")
         self._chunk_decision = d
         return d
@@ -512,6 +522,15 @@ class ChunkHumanFilter(_HumanFilterBase):
         if ctx.action is not None and np.all(np.isfinite(ctx.action[:7])):
             commanded = np.asarray(ctx.action[:7], dtype=np.float64)
         return self._evaluate(ctx.obs, ctx.k, commanded=commanded)
+
+    def _clr(self, i: int, h, inflate: float, tcp_speed: float, hand_balls=None, goal_balls=None) -> Dict[str, float]:
+        """Clearance of planned configuration i; with E21 (brake_accel) also of where the arm stops if it brakes
+        there, keeping the smaller face, torso and hand-link clearance (plan, then fallback)."""
+        c = self.clearance(self._pts[i], h, inflate, tcp_speed, hand_balls, goal_balls)
+        if self._stop_pts is not None:
+            c2 = self.clearance(self._stop_pts[i], h, inflate, tcp_speed, hand_balls, goal_balls)
+            c = dict(c, **{key: min(c[key], c2[key]) for key in ("face", "torso", "hand_link")})
+        return c
 
     def _prepare_hands(self, h, horizon: int) -> None:
         """Hook for F3: update the hand models with the newest keypoints and predict `horizon` steps."""
@@ -567,7 +586,7 @@ class ChunkHumanFilter(_HumanFilterBase):
         n_react = int(np.ceil((age + 1.0 / CONTROL_HZ + self.z.t_brake) * CONTROL_HZ))  # steps until the arm can be stopped
         self._t_react = age + 1.0 / CONTROL_HZ + self.z.t_brake  # hand_motion "speed" scales with it
         self._prepare_hands(h, n_react + len(self._pts))
-        c = self.clearance(self._pts[k + 1], h, inflate_now, self._tcp_speed[k], self._hand_balls(h, n_react, inflate_now),
+        c = self._clr(k + 1, h, inflate_now, self._tcp_speed[k], self._hand_balls(h, n_react, inflate_now),
                            self._goal_balls(h, n_react, inflate_now))
         l_now = min(c["face"], c["torso"], c["hand_link"])
         tcp_speed_now = float(self._tcp_speed[k])
@@ -585,7 +604,7 @@ class ChunkHumanFilter(_HumanFilterBase):
         # 2. look-ahead over the rest of the chunk, person standing still, slightly stricter than the immediate check
         margin = self.lookahead_margin
         if self.margin_rule == "intent":
-            ce = self.clearance(self._pts[-1], h, inflate_now, self._tcp_speed[-1], self._hand_balls(h, n_react, inflate_now),
+            ce = self._clr(len(self._pts) - 1, h, inflate_now, self._tcp_speed[-1], self._hand_balls(h, n_react, inflate_now),
                                 self._goal_balls(h, n_react, inflate_now))
             if min(ce["face"], ce["torso"], ce["hand_link"]) >= 0:
                 margin = 0.0
@@ -595,7 +614,7 @@ class ChunkHumanFilter(_HumanFilterBase):
         l_ahead = float("inf")
         stop = min(len(self._pts), k + 1 + self._horizon(n_react)) if not whole_chunk else len(self._pts)
         for i in range(k + 1, stop if (self.lookahead or whole_chunk) else k + 1):
-            ci = self.clearance(self._pts[i], h, inflate_static, self._tcp_speed[i - 1],
+            ci = self._clr(i, h, inflate_static, self._tcp_speed[i - 1],
                                 self._hand_balls(h, n_react + (i - k - 1), inflate_static, extra=margin),
                                 self._goal_balls(h, n_react + (i - k - 1), inflate_static, extra=margin))
             li = min(ci["face"], ci["torso"], ci["hand_link"])

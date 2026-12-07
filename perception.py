@@ -294,6 +294,18 @@ class PerceptionThread:
             result = self._result
         return result, time.time() - result.t if np.isfinite(result.t) else float("inf")
 
+    def wait_newer(self, t_submit: float, timeout_s: float = 0.25) -> Tuple[HumanState, float]:
+        """latest(), but first wait (at most timeout_s) for a result computed from frames taken at or after t_submit.
+        Used right after each ~1 s FLUX query, when the last result is from before the query (LAB_STATE finding 1)."""
+        deadline = time.time() + max(0.0, timeout_s)
+        while time.time() < deadline:
+            with self._lock:
+                t = self._result.t
+            if np.isfinite(t) and t >= t_submit:
+                break
+            time.sleep(0.005)
+        return self.latest()
+
     @property
     def proc_ms(self) -> float:
         return self._proc_ms
@@ -325,3 +337,38 @@ class PerceptionThread:
             self._proc_ms = 1000 * (time.time() - start_time)
             with self._lock:
                 self._result = result
+
+
+class RecordedPerception:
+    """Stand-in for PerceptionThread that plays back the person recorded in an earlier rollout's trajectory.npz
+    (human_landmarks, in the same LANDMARKS order). Used for the face-prompt demo with NOBODY at the table: the filter
+    believes the recorded person is there. Time starts at the first submit()."""
+
+    proc_ms = 0.0
+    error = None
+
+    def __init__(self, trajectory_npz: str, age_s: float = 0.1):
+        rec = np.load(trajectory_npz, allow_pickle=True)
+        self._lm = np.asarray(rec["human_landmarks"], dtype=np.float64)
+        times = np.asarray(rec["time"], dtype=np.float64)
+        self._times = times - times[0]
+        if self._lm.shape[1] != len(LANDMARKS):
+            raise ValueError(f"{trajectory_npz}: {self._lm.shape[1]} landmarks recorded, this code uses {len(LANDMARKS)}")
+        self._age = age_s
+        self._t0: Optional[float] = None
+
+    def submit(self, images, t: float) -> None:
+        if self._t0 is None:
+            self._t0 = t
+
+    def latest(self) -> Tuple[HumanState, float]:
+        now = time.time()
+        elapsed = 0.0 if self._t0 is None else now - self._t0
+        i = int(np.clip(np.searchsorted(self._times, elapsed, side="right") - 1, 0, len(self._times) - 1))
+        return HumanState.from_landmarks(self._lm[i], now - self._age), self._age
+
+    def wait_newer(self, t_submit: float, timeout_s: float = 0.25) -> Tuple[HumanState, float]:
+        return self.latest()
+
+    def close(self) -> None:
+        pass

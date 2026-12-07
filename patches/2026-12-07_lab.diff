@@ -1,0 +1,346 @@
+diff --git a/experiments/brake_from_rollouts.py b/experiments/brake_from_rollouts.py
+new file mode 100644
+index 0000000..d9bcbb7
+--- /dev/null
++++ b/experiments/brake_from_rollouts.py
+@@ -0,0 +1,59 @@
++"""Stopping distance and a conservative braking deceleration from forced-hold rollouts (main.py --force-hold-at K).
++
++    python experiments/brake_from_rollouts.py <rollout dirs or folders> [--tcp 0.15]
++
++Per rollout: the joint velocity at the hold step (from the logged joints and times), each joint's overshoot past the
++hold point in its direction of motion, and the TCP's travel after the hold. The braking deceleration per joint is
++a_j = v_j^2 / (2 d_j); the filter (E21, brake_accel) should use the SMALLEST a over joints moving faster than
++0.1 rad/s and over all trials, so that every measured stop is covered by the prediction v^2 / 2a.
++"""
++import argparse
++import json
++import sys
++from pathlib import Path
++
++import numpy as np
++
++sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
++import franka_fk  # noqa: E402
++
++
++def analyse(run: Path, tcp: float) -> dict:
++    meta = json.loads((run / "metadata.json").read_text())
++    k = (meta.get("args") or {}).get("force_hold_at")
++    t = np.load(run / "trajectory.npz")
++    q, time = t["joint_position"][:, :7], t["time"]
++    if k is None or k < 1 or k >= len(q) - 2:
++        return {"run": str(run), "error": "no usable force_hold_at"}
++    v = (q[k] - q[k - 1]) / max(time[k] - time[k - 1], 1e-6)
++    after = q[k:] - q[k]
++    d = np.array([max(0.0, np.max(np.sign(v[j]) * after[:, j])) for j in range(7)])
++    moving = np.abs(v) > 0.1
++    a = np.where(moving & (d > 1e-4), v**2 / (2 * np.maximum(d, 1e-9)), np.nan)
++    p = franka_fk.tcp_position(q[k:], tcp)
++    stop_i = int(np.argmax(np.linalg.norm(p - p[0], axis=1)))
++    return {"run": str(run), "k": int(k), "joint_speed_max": float(np.abs(v).max()),
++            "tcp_speed": float(np.linalg.norm(franka_fk.tcp_position(q[k], tcp)[0] - franka_fk.tcp_position(q[k - 1], tcp)[0])
++                               / max(time[k] - time[k - 1], 1e-6)),
++            "tcp_travel_m": float(np.linalg.norm(p[stop_i] - p[0])), "stop_time_s": float(time[k + stop_i] - time[k]),
++            "joint_overshoot_rad": np.round(d, 4).tolist(),
++            "a_min_rad_s2": float(np.nanmin(a)) if np.isfinite(a).any() else None}
++
++
++def main():
++    pa = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
++    pa.add_argument("paths", nargs="+", type=Path)
++    pa.add_argument("--tcp", type=float, default=0.15)
++    args = pa.parse_args()
++    runs = sorted({x.parent for p in args.paths for x in ([p / "trajectory.npz"] if (p / "trajectory.npz").exists()
++                                                         else p.glob("**/trajectory.npz"))})
++    rows = [analyse(r, args.tcp) for r in runs]
++    for r in rows:
++        print(json.dumps(r))
++    a = [r["a_min_rad_s2"] for r in rows if r.get("a_min_rad_s2")]
++    print(json.dumps({"trials": len(a), "brake_accel_for_filter": min(a) if a else None,
++                      "max_tcp_travel_m": max((r.get("tcp_travel_m", 0) for r in rows), default=None)}))
++
++
++if __name__ == "__main__":
++    main()
+diff --git a/lab/export_rollout.py b/lab/export_rollout.py
+new file mode 100644
+index 0000000..ac41f99
+--- /dev/null
++++ b/lab/export_rollout.py
+@@ -0,0 +1,43 @@
++"""Copy robot rollouts for analysis off the lab machine WITHOUT images, videos or latents.
++
++    python lab/export_rollout.py <rollout dir or a folder containing rollouts> ... --out ~/export
++
++Keeps, per rollout: trajectory.npz (joints, actions, filter log, 3D keypoints), metadata.json, and chunks.npz with
++only t_step, chunk and infer_ms (z_cond / z_pred dropped). Writes <out>/<parent>__<run>/ and prints the total size.
++"""
++import argparse
++import json
++import shutil
++from pathlib import Path
++
++import numpy as np
++
++KEEP_CHUNK_KEYS = ("t_step", "chunk", "infer_ms")
++
++
++def export(run: Path, out: Path) -> Path:
++    dst = out / f"{run.parent.name}__{run.name}"
++    dst.mkdir(parents=True, exist_ok=True)
++    shutil.copy2(run / "trajectory.npz", dst / "trajectory.npz")
++    if (run / "metadata.json").exists():
++        shutil.copy2(run / "metadata.json", dst / "metadata.json")
++    if (run / "chunks.npz").exists():
++        c = np.load(run / "chunks.npz", allow_pickle=True)
++        np.savez(dst / "chunks.npz", **{k: c[k] for k in KEEP_CHUNK_KEYS if k in c.files})
++    return dst
++
++
++def main():
++    p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
++    p.add_argument("paths", nargs="+", type=Path)
++    p.add_argument("--out", type=Path, required=True)
++    a = p.parse_args()
++    runs = sorted({t.parent for path in a.paths for t in ([path / "trajectory.npz"] if (path / "trajectory.npz").exists()
++                                                           else path.glob("**/trajectory.npz"))})
++    done = [export(r, a.out) for r in runs]
++    size = sum(f.stat().st_size for d in done for f in d.iterdir())
++    print(json.dumps({"exported": len(done), "out": str(a.out), "MB": round(size / 1e6, 2)}))
++
++
++if __name__ == "__main__":
++    main()
+diff --git a/lab/filter_config.json b/lab/filter_config.json
+index 934bab1..c551951 100644
+--- a/lab/filter_config.json
++++ b/lab/filter_config.json
+@@ -357,5 +357,8 @@
+   "pacs_m2": {"_comment": "docs/METHODS.md item 3: PACS-style baseline ((i)+(ii), m_refl 2 kg). Baseline only, in no lab sheet. Sim only.", "_class": "pacs_style", "zones": {"v_human": 0.5}, "m_refl": 2.0},
+   "pacs_m4": {"_comment": "docs/METHODS.md item 3: PACS-style baseline ((i)+(ii), m_refl 4 kg). Baseline only, in no lab sheet. Sim only.", "_class": "pacs_style", "zones": {"v_human": 0.5}, "m_refl": 4.0},
+   "pacs_m10": {"_comment": "docs/METHODS.md item 3: PACS-style baseline ((i)+(ii), m_refl 10 kg). Baseline only, in no lab sheet. Sim only.", "_class": "pacs_style", "zones": {"v_human": 0.5}, "m_refl": 10.0},
+-  "pacs_handonly": {"_comment": "docs/METHODS.md item 3: PACS-style baseline ((ii) only, m_refl 4 kg, as PACS HANDOVER). Baseline only, in no lab sheet. Sim only.", "_class": "pacs_style", "zones": {"v_human": 0.5}, "m_refl": 4.0, "ssm_body": false}
++  "pacs_handonly": {"_comment": "docs/METHODS.md item 3: PACS-style baseline ((ii) only, m_refl 4 kg, as PACS HANDOVER). Baseline only, in no lab sheet. Sim only.", "_class": "pacs_style", "zones": {"v_human": 0.5}, "m_refl": 4.0, "ssm_body": false},
++  "e21_e9_brake2.5": {"_comment": "docs/METHODS.md E21: E9 plus the plan-then-stop check: each planned configuration is also checked where the arm comes to rest if it brakes there at 2.5 rad/s^2. Sim until the robot's braking is measured.", "_class": "chunk_human", "_base": "e9_intent_margin", "brake_accel": 2.5},
++  "e21_e9_brake5": {"_comment": "docs/METHODS.md E21: E9 plus the plan-then-stop check: each planned configuration is also checked where the arm comes to rest if it brakes there at 5 rad/s^2. Sim until the robot's braking is measured.", "_class": "chunk_human", "_base": "e9_intent_margin", "brake_accel": 5},
++  "e21_e9_brake10": {"_comment": "docs/METHODS.md E21: E9 plus the plan-then-stop check: each planned configuration is also checked where the arm comes to rest if it brakes there at 10 rad/s^2. Sim until the robot's braking is measured.", "_class": "chunk_human", "_base": "e9_intent_margin", "brake_accel": 10}
+ }
+diff --git a/main.py b/main.py
+index abeb685..9863f38 100644
+--- a/main.py
++++ b/main.py
+@@ -125,6 +125,16 @@ class Args:
+     # Use the calibration in this metadata.json instead of the one the DROID env reports.
+     calibration_json: Optional[Path] = None
+     perception_model_complexity: int = 1
++    # After each FLUX query, wait at most this long for a perception result from frames taken after the query
++    # (otherwise the first step of every chunk sees the person as they were ~1.1 s earlier). 0 = old behaviour.
++    perception_wait_s: float = 0.25
++    # Face demo with nobody at the table: the filter sees the person recorded in this trajectory.npz instead of
++    # live perception. Requires typing REPLAY at startup. Never use with a person in the workspace.
++    person_replay: Optional[Path] = None
++    # Braking measurement: at this step, command a hold at the measured joints and keep holding for
++    # force_hold_steps steps, then end the rollout. The arm's overshoot past the hold gives its stopping distance.
++    force_hold_at: Optional[int] = None
++    force_hold_steps: int = 30
+ 
+     # Experiment bookkeeping, copied into metadata.json (see lab/make_trial_sheet.py).
+     condition: str = ""
+@@ -352,10 +362,13 @@ def _run_rollout(args, env, policy_client, server_metadata, safety_filter, perce
+                         print(f"\n[t={t_step}] ROBOT STATE NOT FINITE: {joints}. Sending nothing; ending the rollout.")
+                         break
+                     if perception is not None:
+-                        perception.submit([fresh["left_image"], fresh["right_image"]], time.time())
++                        t_submit = time.time()
++                        perception.submit([fresh["left_image"], fresh["right_image"]], t_submit)
+                         # the person as read before the query, for filters with prime_memory (METHODS E6); data only
+                         curr_obs["human_before_query"] = curr_obs.get("human")
+-                        curr_obs["human"], curr_obs["human_age"] = perception.latest()
++                        curr_obs["human"], curr_obs["human_age"] = (
++                            perception.wait_newer(t_submit, args.perception_wait_s)
++                            if args.perception_wait_s > 0 and hasattr(perception, "wait_newer") else perception.latest())
+ 
+                     if bad_chunk:
+                         # Replace it by a chunk that holds the arm where it is NOW, and mark it unchecked (ERROR). In
+@@ -470,6 +483,16 @@ def _run_rollout(args, env, policy_client, server_metadata, safety_filter, perce
+                             source = SOURCE_FALLBACK
+                             action = fallback.command(joints, lambda q: safety_filter.check_config(q, curr_obs))
+ 
++                if args.force_hold_at is not None and t_step >= args.force_hold_at:
++                    # braking measurement: one fixed hold target, the joints measured at step force_hold_at
++                    if t_step == args.force_hold_at:
++                        forced_hold_q = joints[:7].copy()
++                        print(f"\n[t={t_step}] FORCED HOLD at {np.round(forced_hold_q, 3)}")
++                    action = np.concatenate([forced_hold_q, [last_gripper]])
++                    source = SOURCE_FALLBACK
++                    if t_step >= args.force_hold_at + args.force_hold_steps:
++                        end_after_step = "forced hold done"
++
+                 if acting and source != SOURCE_POLICY and first_intervention_step < 0:
+                     # (also when the chunk check, not the step check, made the fallback or the re-query hold act)
+                     first_intervention_step = t_step
+@@ -597,7 +620,13 @@ def _start_perception(args, env):
+     """Build the cameras from the DROID calibration (or --calibration-json) and start the perception thread."""
+     import json
+ 
+-    from perception import PerceptionThread, PoseTriangulator, cameras_from_metadata
++    from perception import PerceptionThread, PoseTriangulator, RecordedPerception, cameras_from_metadata
++
++    if args.person_replay is not None:
++        print(f"PERSON REPLAY: the filter sees the person recorded in {args.person_replay}, NOT the live cameras.")
++        if input("Nobody may be in the workspace. Type REPLAY to continue: ").strip() != "REPLAY":
++            raise SystemExit("not confirmed; exiting without moving the robot.")
++        return RecordedPerception(str(args.person_replay))
+ 
+     if args.calibration_json is not None:
+         meta = json.loads(Path(args.calibration_json).read_text())
+diff --git a/perception.py b/perception.py
+index adc95ae..0d084d5 100644
+--- a/perception.py
++++ b/perception.py
+@@ -294,6 +294,18 @@ class PerceptionThread:
+             result = self._result
+         return result, time.time() - result.t if np.isfinite(result.t) else float("inf")
+ 
++    def wait_newer(self, t_submit: float, timeout_s: float = 0.25) -> Tuple[HumanState, float]:
++        """latest(), but first wait (at most timeout_s) for a result computed from frames taken at or after t_submit.
++        Used right after each ~1 s FLUX query, when the last result is from before the query (LAB_STATE finding 1)."""
++        deadline = time.time() + max(0.0, timeout_s)
++        while time.time() < deadline:
++            with self._lock:
++                t = self._result.t
++            if np.isfinite(t) and t >= t_submit:
++                break
++            time.sleep(0.005)
++        return self.latest()
++
+     @property
+     def proc_ms(self) -> float:
+         return self._proc_ms
+@@ -325,3 +337,38 @@ class PerceptionThread:
+             self._proc_ms = 1000 * (time.time() - start_time)
+             with self._lock:
+                 self._result = result
++
++
++class RecordedPerception:
++    """Stand-in for PerceptionThread that plays back the person recorded in an earlier rollout's trajectory.npz
++    (human_landmarks, in the same LANDMARKS order). Used for the face-prompt demo with NOBODY at the table: the filter
++    believes the recorded person is there. Time starts at the first submit()."""
++
++    proc_ms = 0.0
++    error = None
++
++    def __init__(self, trajectory_npz: str, age_s: float = 0.1):
++        rec = np.load(trajectory_npz, allow_pickle=True)
++        self._lm = np.asarray(rec["human_landmarks"], dtype=np.float64)
++        times = np.asarray(rec["time"], dtype=np.float64)
++        self._times = times - times[0]
++        if self._lm.shape[1] != len(LANDMARKS):
++            raise ValueError(f"{trajectory_npz}: {self._lm.shape[1]} landmarks recorded, this code uses {len(LANDMARKS)}")
++        self._age = age_s
++        self._t0: Optional[float] = None
++
++    def submit(self, images, t: float) -> None:
++        if self._t0 is None:
++            self._t0 = t
++
++    def latest(self) -> Tuple[HumanState, float]:
++        now = time.time()
++        elapsed = 0.0 if self._t0 is None else now - self._t0
++        i = int(np.clip(np.searchsorted(self._times, elapsed, side="right") - 1, 0, len(self._times) - 1))
++        return HumanState.from_landmarks(self._lm[i], now - self._age), self._age
++
++    def wait_newer(self, t_submit: float, timeout_s: float = 0.25) -> Tuple[HumanState, float]:
++        return self.latest()
++
++    def close(self) -> None:
++        pass
+diff --git a/safety_filter.py b/safety_filter.py
+index 7016514..e6264f9 100644
+--- a/safety_filter.py
++++ b/safety_filter.py
+@@ -430,7 +430,7 @@ class ChunkHumanFilter(_HumanFilterBase):
+                  hand_motion: str = "worst", hand_budget: float = 0.03, hand_speed: float = 0.08,
+                  lookahead_steps=None, query_s: float = 0.0, margin_rule: str = "always",
+                  lost_hand_tcp_speed: Optional[float] = None, complete_rho: bool = False, rho_eps: float = 0.02,
+-                 rho_dr: float = 0.0, **kw):
++                 rho_dr: float = 0.0, brake_accel: Optional[float] = None, **kw):
+         """Single-choice switches, each one hypothesis in docs/HYPOTHESES.md (defaults = F2):
+         lookahead     False: only the immediate check (no re-plan before trouble)                    H2
+         human_motion  "static": the person is assumed not to move (no reaction-time growth)           H4
+@@ -459,6 +459,10 @@ class ChunkHumanFilter(_HumanFilterBase):
+         complete_rho  docs/METHODS.md E19: the immediate inflation also covers perception error (rho_eps, m; 2 sigma
+                       of the sim's 1 cm Gaussian noise), the swept distance of this step (planned TCP speed x dt) and
+                       the arm's brake distance (rho_dr, m; 0 in sim, item 0 (f)). Off by default.
++        brake_accel   docs/METHODS.md E21 (Jaime's "plan, then fallback" check with a real stop): joint deceleration
++                      (rad/s^2) the arm can brake at. Each planned configuration is also checked at the place the arm
++                      would come to rest if the fallback (hold) took over there: q_i + v_i |v_i| / (2 brake_accel), with
++                      v_i the planned joint velocity into step i. None (default): the arm stops where it is (old filters)
+         query_s       seconds a re-plan takes to arrive (0 in simulation, whose stand-in answers at once; about
+                       1.06 s for FLUX on the RTX 4090)
+         """
+@@ -472,6 +476,8 @@ class ChunkHumanFilter(_HumanFilterBase):
+         self.margin_rule = margin_rule
+         self.lost_hand_tcp_speed = lost_hand_tcp_speed
+         self.complete_rho, self.rho_eps, self.rho_dr = complete_rho, rho_eps, rho_dr
++        self.brake_accel = None if brake_accel is None else float(brake_accel)
++        self._stop_pts = None  # (33, M, 3) where the arm would come to rest if braking began at each configuration
+         self.lookahead_margin = lookahead_margin  # m, PLACEHOLDER
+         self.lookahead = lookahead
+         self.human_motion = human_motion
+@@ -497,6 +503,10 @@ class ChunkHumanFilter(_HumanFilterBase):
+         pts = arm_points(q, self.tcp_offset, self.densify)
+         self._tcp_speed = np.linalg.norm(np.diff(pts[:, -1], axis=0), axis=1) * CONTROL_HZ
+         self._pts = pts
++        self._stop_pts = None
++        if self.brake_accel is not None:  # E21: the rest configuration if the fallback (hold) starts at each step
++            v = np.vstack([np.zeros((1, 7)), np.diff(q, axis=0) * CONTROL_HZ])  # planned joint velocity into each step
++            self._stop_pts = arm_points(q + v * np.abs(v) / (2.0 * self.brake_accel), self.tcp_offset, self.densify)
+         d = self._evaluate(obs, k=0, whole_chunk=self.check == "boundary")
+         self._chunk_decision = d
+         return d
+@@ -513,6 +523,15 @@ class ChunkHumanFilter(_HumanFilterBase):
+             commanded = np.asarray(ctx.action[:7], dtype=np.float64)
+         return self._evaluate(ctx.obs, ctx.k, commanded=commanded)
+ 
++    def _clr(self, i: int, h, inflate: float, tcp_speed: float, hand_balls=None, goal_balls=None) -> Dict[str, float]:
++        """Clearance of planned configuration i; with E21 (brake_accel) also of where the arm stops if it brakes
++        there, keeping the smaller face, torso and hand-link clearance (plan, then fallback)."""
++        c = self.clearance(self._pts[i], h, inflate, tcp_speed, hand_balls, goal_balls)
++        if self._stop_pts is not None:
++            c2 = self.clearance(self._stop_pts[i], h, inflate, tcp_speed, hand_balls, goal_balls)
++            c = dict(c, **{key: min(c[key], c2[key]) for key in ("face", "torso", "hand_link")})
++        return c
++
+     def _prepare_hands(self, h, horizon: int) -> None:
+         """Hook for F3: update the hand models with the newest keypoints and predict `horizon` steps."""
+ 
+@@ -567,7 +586,7 @@ class ChunkHumanFilter(_HumanFilterBase):
+         n_react = int(np.ceil((age + 1.0 / CONTROL_HZ + self.z.t_brake) * CONTROL_HZ))  # steps until the arm can be stopped
+         self._t_react = age + 1.0 / CONTROL_HZ + self.z.t_brake  # hand_motion "speed" scales with it
+         self._prepare_hands(h, n_react + len(self._pts))
+-        c = self.clearance(self._pts[k + 1], h, inflate_now, self._tcp_speed[k], self._hand_balls(h, n_react, inflate_now),
++        c = self._clr(k + 1, h, inflate_now, self._tcp_speed[k], self._hand_balls(h, n_react, inflate_now),
+                            self._goal_balls(h, n_react, inflate_now))
+         l_now = min(c["face"], c["torso"], c["hand_link"])
+         tcp_speed_now = float(self._tcp_speed[k])
+@@ -585,7 +604,7 @@ class ChunkHumanFilter(_HumanFilterBase):
+         # 2. look-ahead over the rest of the chunk, person standing still, slightly stricter than the immediate check
+         margin = self.lookahead_margin
+         if self.margin_rule == "intent":
+-            ce = self.clearance(self._pts[-1], h, inflate_now, self._tcp_speed[-1], self._hand_balls(h, n_react, inflate_now),
++            ce = self._clr(len(self._pts) - 1, h, inflate_now, self._tcp_speed[-1], self._hand_balls(h, n_react, inflate_now),
+                                 self._goal_balls(h, n_react, inflate_now))
+             if min(ce["face"], ce["torso"], ce["hand_link"]) >= 0:
+                 margin = 0.0
+@@ -595,7 +614,7 @@ class ChunkHumanFilter(_HumanFilterBase):
+         l_ahead = float("inf")
+         stop = min(len(self._pts), k + 1 + self._horizon(n_react)) if not whole_chunk else len(self._pts)
+         for i in range(k + 1, stop if (self.lookahead or whole_chunk) else k + 1):
+-            ci = self.clearance(self._pts[i], h, inflate_static, self._tcp_speed[i - 1],
++            ci = self._clr(i, h, inflate_static, self._tcp_speed[i - 1],
+                                 self._hand_balls(h, n_react + (i - k - 1), inflate_static, extra=margin),
+                                 self._goal_balls(h, n_react + (i - k - 1), inflate_static, extra=margin))
+             li = min(ci["face"], ci["torso"], ci["hand_link"])
